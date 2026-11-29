@@ -1,0 +1,129 @@
+import { useState } from 'react';
+import { App, Button, Form, Input } from 'antd';
+import { CheckOutlined, LockOutlined, MailOutlined } from '@ant-design/icons';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useAuth } from '../../contexts/useAuth';
+import { BRAND_LOGO_URL, getRoleHomePath } from '../../constants/portal';
+import { PROFILE_RULES, validateEmail } from '../../utils/profileRules';
+import { fieldValidator, getApiErrorMessage } from '../../utils/formUtils';
+
+const passwordByteLength = (value) => new TextEncoder().encode(value || '').length;
+
+const Login = () => {
+    const [searchParams] = useSearchParams();
+    const [submitting, setSubmitting] = useState(false);
+    const { login } = useAuth();
+    const navigate = useNavigate();
+    const { message } = App.useApp();
+
+    const onFinish = async (values) => {
+        setSubmitting(true);
+
+        try {
+            const account = await login(values);
+
+            message.success('Đăng nhập thành công!');
+            navigate(getRoleHomePath(account.role), { replace: true });
+        } catch (error) {
+            message.error(getApiErrorMessage(error, 'Đăng nhập thất bại. Vui lòng thử lại!'));
+        } finally {
+            setSubmitting(false);
+        }
+    };
+
+    return (
+        <main className="login-page">
+            <section className="login-shell" aria-labelledby="login-title">
+                <div className="login-brand">
+                    <img src={BRAND_LOGO_URL} alt="SmartShrimp" className="login-logo" />
+                    <p>Hệ thống vận hành &amp; tư vấn kỹ thuật nuôi tôm thông minh</p>
+                </div>
+
+                <div className="login-card">
+                    <h1 id="login-title">Đăng nhập</h1>
+
+                    <Form
+                        name="smartshrimp-login"
+                        initialValues={{
+                            email: (searchParams.get('email') || '').trim().toLowerCase(),
+                        }}
+                        layout="vertical"
+                        autoComplete="on"
+                        requiredMark={false}
+                        onFinish={onFinish}
+                        disabled={submitting}
+                    >
+                        <Form.Item
+                            name="email"
+                            label="Email"
+                            validateFirst
+                            normalize={(value) => value?.trim().toLowerCase()}
+                            rules={[{ validator: fieldValidator(validateEmail) }]}
+                        >
+                            <Input
+                                prefix={<MailOutlined />}
+                                placeholder="ban@trangtrai.vn"
+                                autoComplete="email"
+                                inputMode="email"
+                                autoCapitalize="none"
+                                spellCheck={false}
+                                maxLength={PROFILE_RULES.emailMaxLength}
+                            />
+                        </Form.Item>
+
+                        <Form.Item
+                            name="password"
+                            label="Mật khẩu"
+                            rules={[
+                                { required: true, message: 'Vui lòng nhập mật khẩu!' },
+                                {
+                                    validator: (_, value) =>
+                                        passwordByteLength(value) <= 72
+                                            ? Promise.resolve()
+                                            : Promise.reject(
+                                                  new Error(
+                                                      'Mật khẩu quá dài. Vui lòng thử mật khẩu ngắn hơn',
+                                                  ),
+                                              ),
+                                },
+                            ]}
+                        >
+                            <Input.Password
+                                prefix={<LockOutlined />}
+                                placeholder="Nhập mật khẩu"
+                                autoComplete="current-password"
+                            />
+                        </Form.Item>
+
+                        <Form.Item className="login-submit-row">
+                            <Button
+                                type="primary"
+                                htmlType="submit"
+                                className="btn-grad login-submit"
+                                icon={<CheckOutlined />}
+                                loading={submitting}
+                            >
+                                Đăng nhập
+                            </Button>
+                        </Form.Item>
+                    </Form>
+
+                    <div className="login-actions">
+                        <button type="button" onClick={() => navigate('/activate-account')}>
+                            Kích hoạt tài khoản
+                        </button>
+                        <button type="button" onClick={() => navigate('/forgot-password')}>
+                            Quên mật khẩu?
+                        </button>
+                    </div>
+                </div>
+
+                <p className="login-audience">
+                    Dành cho Chuyên gia thủy sản &amp; Quản trị hệ thống.
+                </p>
+            </section>
+        </main>
+    );
+};
+
+export default Login;
