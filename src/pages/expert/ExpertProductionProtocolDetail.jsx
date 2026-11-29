@@ -52,6 +52,11 @@ const ExpertProductionProtocolDetail = ({
     submitBusy = false,
 }) => {
     const treatment = detail?.protocolType === 'TREATMENT';
+    const stopEvent = detail?.status === 'ABORTED'
+        ? detail.statusHistory?.findLast((entry) => entry.toStatus === 'ABORTED' && entry.fromStatus !== 'ABORTED')
+        : null;
+    const stoppedAt = detail?.abortedAt ?? stopEvent?.changedAt;
+    const stopReason = detail?.abortReason ?? stopEvent?.reason;
     const [material, setMaterial] = useState(null);
     const [activeTab, setActiveTab] = useState('content');
     const pending = loading || error || !detail;
@@ -176,11 +181,11 @@ const ExpertProductionProtocolDetail = ({
                                                 className="mb-4! rounded-[14px]! p-4! border-[#fecdd3]! bg-[#fff1f2]! text-[#9f1239]!"
                                                 message={
                                                     <span className="font-bold">
-                                                        Đã dừng lúc {dateText(detail.abortedAt)}
+                                                        {stoppedAt ? `Đã dừng lúc ${dateText(stoppedAt)}` : 'Đã dừng sớm'}
                                                     </span>
                                                 }
                                                 description={
-                                                    detail.abortReason ||
+                                                    stopReason ||
                                                     'Chuyên gia đã dừng phác đồ.'
                                                 }
                                             />

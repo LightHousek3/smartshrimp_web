@@ -496,11 +496,6 @@ const ExpertCaseDetail = ({ caseId }) => {
                             const isUrgent = r.responseType === 'EMERGENCY_ALERT' || r.response_type === 'emergency_alert';
                             const isCare = Boolean(r.careAction);
                             const authorName = r.author?.fullName || r.author_name || 'Người dùng';
-                            const authorAvatar =
-                                r.author?.avatarUrl ||
-                                r.author_avatar_url ||
-                                (isExpert ? caseData?.expert?.avatarUrl : caseData?.reporter?.avatarUrl) ||
-                                null;
                             const initials = authorName.split(' ').filter(Boolean).slice(-1)[0]?.[0]?.toUpperCase() || (isExpert ? 'A' : 'T');
 
                             return (
@@ -510,7 +505,7 @@ const ExpertCaseDetail = ({ caseId }) => {
                                 >
                                     <Avatar
                                         size={34}
-                                        src={authorAvatar || undefined}
+                                        src={r.author?.avatarUrl || undefined}
                                         className={`shrink-0 border border-white shadow-xs font-semibold ${
                                             isExpert
                                                 ? '!bg-[#e2f6f3] !text-[#0f9b8e]'
