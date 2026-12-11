@@ -126,7 +126,6 @@ export const editorProtocolPayload = (
     const { season, detail } = application;
     /** Split selected days into saved intervals while retaining dose anchors and catalog revisions. */
     const toItems = (item, stage, environment = false) => {
-        assertMaterialDailyIncrement(item, environment);
         const selectionError = templateMaterialSelectionError(item.product, {
             environment,
             production: season.protocolType !== 'TREATMENT',
@@ -143,6 +142,7 @@ export const editorProtocolPayload = (
                 ? [item.firstDay ?? stage.startDay]
                 : getApplicationDays(item, stage.startDay, stage.endDay);
         if (!days.length) throw new Error('Vật tư cần ít nhất một ngày áp dụng trong giai đoạn.');
+        assertMaterialDailyIncrement(item, environment, days, stage.startDay);
         const intervals = item.applicationDays
             ? runs(days)
             : [

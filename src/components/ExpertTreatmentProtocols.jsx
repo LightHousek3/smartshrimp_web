@@ -6,6 +6,8 @@ import { protocolError } from '../constants/productionProtocol';
 import ExpertProductionProtocolForm from './ExpertProductionProtocolForm';
 import ExpertProductionProtocolDetail from '../pages/expert/ExpertProductionProtocolDetail';
 import ExpertTreatmentProtocolList from './ExpertTreatmentProtocolList';
+import ProtocolFeedSummary from './ProtocolFeedSummary';
+import { protocolToEditorStages } from '../utils/protocolAuthoringAdapter';
 import { expertStyle as styles } from '../constants/expertStyle';
 
 /** Keep treatment authoring and actions within the selected disease case. */
@@ -89,6 +91,10 @@ const ExpertTreatmentProtocols = ({ diseaseCase, onChanged }) => {
     /** Keep draft deletion separate from a reasoned treatment-stop decision. */
     const confirm = async () => {
         try {
+            if (action === 'submit') {
+                await run(() => api.submit(caseId, detail.id, { revision: detail.revision }));
+                return;
+            }
             if (action === 'delete') {
                 await run(() => api.remove(caseId, detail.id, { revision: detail.revision }), { deleted: true });
                 return;
@@ -118,26 +124,27 @@ const ExpertTreatmentProtocols = ({ diseaseCase, onChanged }) => {
             error={loadError} title="Chi tiết phác đồ điều trị" onRetry={() => load(viewId)}
             onClose={() => { request.current?.abort(); setViewId(null); setDetail(null); setLoading(false); }}
             onEdit={() => edit(detail)} onRefresh={() => load(detail.id)}
-            onSubmit={() => run(() => api.submit(caseId, detail.id, { revision: detail.revision }))}
+            onSubmit={() => setAction('submit')}
             onDelete={() => setAction('delete')}
             onStop={() => { form.resetFields(); setAction('stop'); }} />}
         {editing && context && <ExpertProductionProtocolForm key={detail?.id || 'new-treatment'}
             seasonId={context.id} season={context} detail={detail} api={authoringAPI}
             onClose={() => setEditing(false)} onReload={async id => { setEditing(false); if (id) await load(id); }}
             onSaved={async saved => { setEditing(false); await load(saved.id); await onChanged(); }} />}
-        <Modal open={Boolean(action)} title={action === 'stop' ? (detail?.status === 'APPROVED' ? 'Hủy kế hoạch điều trị chưa bắt đầu' : 'Dừng điều trị') : 'Xóa bản nháp phác đồ điều trị?'}
+        <Modal open={Boolean(action)} title={action === 'stop' ? (detail?.status === 'APPROVED' ? 'Hủy kế hoạch điều trị chưa bắt đầu' : 'Dừng điều trị') : action === 'submit' ? 'Kiểm tra trước khi gửi duyệt' : 'Xóa bản nháp phác đồ điều trị?'}
             confirmLoading={busy} closable={!busy} maskClosable={!busy} keyboard={!busy} cancelButtonProps={{ disabled: busy }}
-            onCancel={() => setAction(null)} onOk={confirm} okText={action === 'delete' ? 'Xóa nháp' : 'Xác nhận'}
+            onCancel={() => setAction(null)} onOk={confirm} okText={action === 'delete' ? 'Xóa nháp' : action === 'submit' ? 'Gửi duyệt' : 'Xác nhận'}
             okButtonProps={{ danger: action === 'delete' }} cancelText="Quay lại">
-            {action === 'delete' ? <Typography.Paragraph>Bản nháp chưa gửi sẽ bị xóa. Lần tạo tiếp theo có thể dùng lại số phiên bản này.</Typography.Paragraph>
-                : <Form form={form} layout="vertical" disabled={busy}>
+            {action === 'delete' && <Typography.Paragraph>Bản nháp chưa gửi sẽ bị xóa. Lần tạo tiếp theo có thể dùng lại số phiên bản này.</Typography.Paragraph>}
+            {action === 'submit' && detail && <ProtocolFeedSummary stages={protocolToEditorStages(detail)} treatment />}
+            {action === 'stop' && <Form form={form} layout="vertical" disabled={busy}>
                 <Form.Item name="reason" label="Lý do và hướng chăm sóc tiếp theo" rules={[{ required: true, whitespace: true, max: 500 }]}>
                     <Input.TextArea rows={4} maxLength={500} showCount />
                 </Form.Item>
-                {action === 'stop' && <Form.Item name="resumeProduction" label="Sau khi dừng điều trị" rules={[{ required: true }]}>
+                <Form.Item name="resumeProduction" label="Sau khi dừng điều trị" rules={[{ required: true }]}>
                     <Radio.Group options={[{ label: 'Cho phép phác đồ nuôi tiếp tục nếu đủ điều kiện', value: true },
                         { label: 'Tạm hoãn phác đồ nuôi', value: false }]} />
-                </Form.Item>}
+                </Form.Item>
             </Form>}
         </Modal>
     </>;

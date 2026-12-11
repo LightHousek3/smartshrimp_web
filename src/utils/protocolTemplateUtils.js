@@ -697,13 +697,23 @@ export const nextRepeatDay = (anchor, interval, startDay) =>
     anchor + Math.max(0, Math.ceil((startDay - anchor) / interval)) * interval;
 
 /** Permit daily increments only for fixed-quantity feed items. */
-export const assertMaterialDailyIncrement = (item, environment = false) => {
+export const editorDoseAtDay = (item, day, startDay) =>
+    item.doseValue +
+    (item.dailyDoseIncrement ?? 0) * (day - (item.doseAnchorDay ?? item.firstDay ?? startDay));
+
+export const assertMaterialDailyIncrement = (item, environment, days, startDay) => {
     const increment = item.dailyDoseIncrement ?? 0;
     if (item.linearDaily && increment <= 0)
         throw new Error('Nhập mức tăng mỗi cữ mỗi ngày lớn hơn 0.');
     if (!Number.isFinite(increment) || increment < 0 || increment !== Number(increment.toFixed(4)) ||
-        (increment > 0 && (environment || item.product.category !== 'FEED' || item.doseBasis !== 'FIXED_QUANTITY')))
-        throw new Error('Tăng đều chỉ dùng cho thức ăn liều cố định theo khoảng đã chỉ định.');
+        (increment > 0 && (environment || item.product.category !== 'FEED' ||
+            item.doseBasis !== 'FIXED_QUANTITY' || !['G', 'KG'].includes(item.doseUnit))))
+        throw new Error('Tăng liều hằng ngày chỉ áp dụng cho thức ăn liều cố định tính bằng g hoặc kg.');
+    if (increment <= 0) return;
+    if (!days.length || days.some((day, index) => index > 0 && day !== days[index - 1] + 1))
+        throw new Error('Thức ăn có tăng liều hằng ngày phải áp dụng vào các ngày liên tiếp.');
+    if (editorDoseAtDay(item, days.at(-1), startDay) > 9999999999)
+        throw new Error('Liều cuối khoảng áp dụng vượt giới hạn.');
 };
 
 /** Match the authoring API contract; never silently drop empty meals or invalid dosage rules. */
@@ -724,7 +734,7 @@ export const buildTemplateCreatePayload = (values, stages) => {
         const increment = item.dailyDoseIncrement ?? 0;
         if (!operationTypes.includes(item.operationType))
             throw new Error('Chọn loại hoạt động của từng vật tư.');
-        assertMaterialDailyIncrement(item, environment);
+        if (environment) assertMaterialDailyIncrement(item, environment, [], startDay);
         const selectionError = templateMaterialSelectionError(item.product, {
             environment,
         });
@@ -857,18 +867,6 @@ export const buildTemplateCreatePayload = (values, stages) => {
                     time: meal.time,
                     items: meal.items.map((item) => {
                         const applicationDays = getApplicationDays(item, stage.startDay, stage.endDay);
-                        const lastApplicationDay = applicationDays.at(-1) ?? item.lastDay ?? stage.endDay;
-                        if (
-                            (item.dailyDoseIncrement ?? 0) > 0 &&
-                            (item.doseValue +
-                                    item.dailyDoseIncrement *
-                                        (lastApplicationDay -
-                                            (item.firstDay ?? stage.startDay)) >
-                                    9999999999)
-                        )
-                            throw new Error(
-                                'Lượng cuối giai đoạn tăng đều phải nằm trong giới hạn hợp lệ.'
-                            );
                         if (
                             item.applicationDays &&
                             (!item.applicationDays.length ||
@@ -885,17 +883,7 @@ export const buildTemplateCreatePayload = (values, stages) => {
                             throw new Error(
                                 'Chọn ngày áp dụng trong giai đoạn, theo thứ tự và không trùng.'
                             );
-                        if (
-                            (item.dailyDoseIncrement ?? 0) > 0 &&
-                            item.applicationDays?.some(
-                                (day, index) =>
-                                    index > 0 &&
-                                    day !== item.applicationDays[index - 1] + 1
-                            )
-                        )
-                            throw new Error(
-                                'Khẩu phần tăng đều phải áp dụng liên tục mỗi ngày.'
-                            );
+                        assertMaterialDailyIncrement(item, false, applicationDays, stage.startDay);
                         const firstDay = item.firstDay ?? stage.startDay;
                         if (
                             !isInteger(firstDay, stage.startDay) ||
@@ -976,16 +964,41 @@ export const getApplicationDays = (item, startDay, endDay) => {
         return item.applicationDays.filter(
             (day) => day >= startDay && day <= endDay
         );
-    const first = nextRepeatDay(
-        item.startDay ?? item.firstDay ?? startDay,
-        item.repeatIntervalDays ?? 1,
-        startDay
-    );
+    const firstDay = item.startDay ?? item.firstDay ?? startDay;
+    const lowerBound = Math.max(firstDay, startDay);
+    const interval = item.repeatIntervalDays ?? 1;
+    if (!Number.isInteger(interval) || interval < 1) return [];
+    const first = nextRepeatDay(item.recurrenceAnchorDay ?? firstDay, interval, lowerBound);
     const last = Math.min(item.endDay ?? item.lastDay ?? endDay, endDay);
     const days = [];
-    for (let day = first; day <= last; day += item.repeatIntervalDays ?? 1)
+    for (let day = first; day <= last; day += interval)
         days.push(day);
     return days;
+};
+
+/** Sum planned feed across meals using each item's original dose anchor. */
+export const getProtocolFeedTotals = (stages) => {
+    const byDay = new Map();
+    for (const stage of stages) {
+        for (const { items } of stage.meals) {
+            for (const item of items) {
+                if (item.product.category !== 'FEED') continue;
+                const fixed = item.doseBasis === 'FIXED_QUANTITY';
+                for (const day of getApplicationDays(item, stage.startDay, stage.endDay)) {
+                    const row = byDay.get(day) ?? { day, kg: 0, biomass: false };
+                    if (fixed) {
+                        row.kg += editorDoseAtDay(item, day, stage.startDay) /
+                            (item.doseUnit === 'G' ? 1000 : 1);
+                    } else {
+                        row.biomass = true;
+                    }
+                    byDay.set(day, row);
+                }
+            }
+        }
+    }
+    const days = [...byDay.values()].sort((a, b) => a.day - b.day);
+    return { days, totalKg: days.reduce((sum, day) => sum + day.kg, 0), biomass: days.some((day) => day.biomass) };
 };
 
 /** Feed ranges define husbandry phases; ancillary operations keep their own dates inside each phase. */

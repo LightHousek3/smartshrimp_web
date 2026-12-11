@@ -7,6 +7,8 @@ import Loading from './Loading';
 import { PROTOCOL_PRIMARY_BUTTON, PROTOCOL_STATUS_COLORS, PROTOCOL_STATUS_LABELS, protocolError } from '../constants/productionProtocol';
 import ExpertProductionProtocolDetail from '../pages/expert/ExpertProductionProtocolDetail';
 import ExpertProductionProtocolForm from './ExpertProductionProtocolForm';
+import ProtocolFeedSummary from './ProtocolFeedSummary';
+import { protocolToEditorStages } from '../utils/protocolAuthoringAdapter';
 import { expertStyle as styles } from '../constants/expertStyle';
 import ErrorState from '../components/ErrorState';
 
@@ -62,7 +64,16 @@ const ExpertSeasonProtocols = ({ seasonId }) => {
         try {
             const response = await api.detail(seasonId, protocolId, controller.signal);
             if (controller.signal.aborted) return;
-            if (mode === 'edit' && !response.data.data.availableActions.update) {
+            if (mode === 'submit') {
+                const detail = response.data.data;
+                setDialog({ mode: 'view', protocolId, detail });
+                if (detail.availableActions.submit) {
+                    setSubmitError(null);
+                    setSubmitTarget(detail);
+                } else {
+                    message.info('Phác đồ hiện chưa thể gửi duyệt.');
+                }
+            } else if (mode === 'edit' && !response.data.data.availableActions.update) {
                 setDialog({ mode: 'view', protocolId, detail: response.data.data });
                 message.info('Phác đồ hiện chỉ hỗ trợ xem.');
             } else setDialog({ mode, protocolId, detail: response.data.data });
@@ -135,7 +146,7 @@ const ExpertSeasonProtocols = ({ seasonId }) => {
                 <Space size={2} className={styles.actions}>
                     <Tooltip title="Xem phác đồ"><Button type="text" shape="circle" aria-label={`Xem phiên bản ${row.versionNo}`} icon={<EyeOutlined />} onClick={() => openDialog(row.id)} /></Tooltip>
                     {row.availableActions.update && <Tooltip title="Chỉnh sửa"><Button type="text" shape="circle" aria-label={`Sửa phiên bản ${row.versionNo}`} icon={<EditOutlined />} onClick={() => openDialog(row.id, 'edit')} /></Tooltip>}
-                    {row.availableActions.submit && <Tooltip title="Gửi duyệt"><Button type="text" shape="circle" aria-label={`Gửi duyệt phiên bản ${row.versionNo}`} icon={<SendOutlined />} onClick={() => confirmSubmit(row)} /></Tooltip>}
+                    {row.availableActions.submit && <Tooltip title="Gửi duyệt"><Button type="text" shape="circle" aria-label={`Gửi duyệt phiên bản ${row.versionNo}`} icon={<SendOutlined />} onClick={() => openDialog(row.id, 'submit')} /></Tooltip>}
                     {row.availableActions.delete && <Tooltip title="Xóa nháp"><Button type="text" shape="circle" danger aria-label={`Xóa nháp phiên bản ${row.versionNo}`} icon={<DeleteOutlined />} onClick={() => confirmDelete(row)} /></Tooltip>}
                 </Space>
             </div>)}</Flex>
@@ -162,6 +173,7 @@ const ExpertSeasonProtocols = ({ seasonId }) => {
             okButtonProps={{ className: PROTOCOL_PRIMARY_BUTTON }} closable={!submitBusy} maskClosable={!submitBusy} keyboard={!submitBusy}
             onCancel={() => { if (!submitBusy) setSubmitTarget(null); }} onOk={submit}>
             <Typography.Paragraph>{submitTarget?.title} · v{submitTarget?.versionNo}. Bạn có thể chỉnh sửa lại nếu chủ trại từ chối.</Typography.Paragraph>
+            {submitTarget && <ProtocolFeedSummary stages={protocolToEditorStages(submitTarget)} />}
             {submitError && <Alert type="error" message={submitError} />}
         </Modal>
     </>;

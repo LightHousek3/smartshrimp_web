@@ -5,11 +5,13 @@ import {
 } from '../constants/productionProtocol.js';
 import { editableCompliance } from './materialCompliance.js';
 import { executionWindowMinutes } from './protocolTiming.js';
+import { protocolDayDate } from './protocolExecutionUtils.js';
+
+const dateOnly = (value) =>
+    value instanceof Date ? value.toISOString().slice(0, 10) : String(value ?? '').slice(0, 10);
 
 export const expectedHarvestDoc = ({ stockingDate, expectedEndDate } = {}) => {
     if (!stockingDate || !expectedEndDate) return null;
-    const dateOnly = (value) =>
-        value instanceof Date ? value.toISOString().slice(0, 10) : String(value).slice(0, 10);
     const doc =
         (Date.parse(dateOnly(expectedEndDate)) - Date.parse(dateOnly(stockingDate))) /
             (24 * 60 * 60 * 1000) +
@@ -81,15 +83,19 @@ export const treatmentStartError = (value, season, { future = false, now = new D
     if (value == null) return future ? 'Chọn mốc bắt đầu điều trị trước khi gửi duyệt.' : null;
     const start = new Date(value);
     if (!Number.isFinite(start.getTime())) return 'Mốc bắt đầu điều trị không hợp lệ.';
-    const stockingDate =
-        season?.stockingDate instanceof Date
-            ? season.stockingDate.toISOString().slice(0, 10)
-            : String(season?.stockingDate || '').slice(0, 10);
-    const day = new Date(start.getTime() + 7 * 3600000).toISOString().slice(0, 10);
+    const stockingDate = dateOnly(season?.stockingDate);
+    const day = protocolDayDate(start, 1);
     if (!stockingDate || day < stockingDate)
         return 'Mốc điều trị không được trước ngày thả giống của vụ.';
     if (future && start <= now) return 'Mốc bắt đầu đã qua; hãy cập nhật trước khi gửi duyệt.';
     return null;
+};
+
+/** Translate treatment day 1 to the corresponding culture day in Vietnam. */
+export const treatmentCultureOffset = (startAt, stockingDate) => {
+    if (!startAt || !stockingDate) return null;
+    const offset = (Date.parse(protocolDayDate(startAt, 1)) - Date.parse(dateOnly(stockingDate))) / 86400000;
+    return Number.isInteger(offset) && offset >= 0 ? offset : null;
 };
 
 /** Validate editor values and preserve anchor semantics when constructing the API payload. */
@@ -99,18 +105,9 @@ export const protocolPayload = (values, revision, season) => {
     if (startError) fail(startError);
     if (treatment && values.stages.length && values.stages[0].startDoc !== 1)
         fail('Giai đoạn điều trị đầu tiên phải bắt đầu từ ngày điều trị 1.');
-    const cultureOffset =
-        treatment && values.treatmentStartAt && season.stockingDate
-            ? Math.round(
-                  (Date.parse(
-                      new Date(new Date(values.treatmentStartAt).getTime() + 7 * 3600000)
-                          .toISOString()
-                          .slice(0, 10),
-                  ) -
-                      Date.parse(String(season.stockingDate).slice(0, 10))) /
-                      86400000,
-              )
-            : 0;
+    const cultureOffset = treatment
+        ? treatmentCultureOffset(values.treatmentStartAt, season.stockingDate)
+        : 0;
     const allowedVariancePct = decimal(values.allowedVariancePct, 3, 2, 'Sai lệch cho phép', true);
     if (Number(allowedVariancePct) > 100) fail('Sai lệch cho phép phải trong 0–100%.');
     if ((values.summary || '').length > 4000) fail('Ghi chú tối đa 4000 ký tự.');
@@ -163,9 +160,19 @@ export const protocolPayload = (values, revision, season) => {
                                 end + 1,
                                 `${itemLabel} DOC cuối`,
                             ) - 1;
+                        const repeatIntervalDays = integer(
+                            item.repeatIntervalDays, 1, 30, `${itemLabel} chu kỳ`,
+                        );
+                        const recurrenceAnchorOffset =
+                            integer(item.recurrenceAnchorDoc ?? first + 1, 1, first + 1, `${itemLabel} mốc chu kỳ`) - 1;
+                        const daysFromAnchor = first - recurrenceAnchorOffset;
+                        const firstOccurrence = first +
+                            (repeatIntervalDays - (daysFromAnchor % repeatIntervalDays)) % repeatIntervalDays;
+                        if (firstOccurrence > last)
+                            fail(`${itemLabel}: không có ngày áp dụng trong khoảng đã chọn.`);
                         if (
                             treatment &&
-                            first === 0 &&
+                            firstOccurrence === 0 &&
                             values.treatmentStartAt &&
                             meal.plannedTime
                         ) {
@@ -182,8 +189,13 @@ export const protocolPayload = (values, revision, season) => {
                                     'Cữ ngày điều trị 1 không được trước giờ bắt đầu; hãy sửa giờ hoặc ngày áp dụng.',
                                 );
                         }
+                        const biomass = ['PERCENT_BIOMASS', 'PER_KG_BIOMASS'].includes(item.doseBasis);
+                        if (biomass && cultureOffset === null)
+                            fail(`${itemLabel}: chọn mốc điều trị để xác định DOC của vụ trước khi dùng liều theo sinh khối.`);
+                        if (biomass && meal.mealNumber != null && firstOccurrence + cultureOffset < 29)
+                            fail(`${itemLabel}: cơ sở liều theo sinh khối chỉ áp dụng từ DOC 30 của vụ. Hãy tách ngày trước DOC 30 thành liều cố định.`);
                         if (
-                            !allowedDoseBases(item.operationType, first + cultureOffset, {
+                            !allowedDoseBases(item.operationType, firstOccurrence + cultureOffset, {
                                 environment: meal.mealNumber == null,
                             }).includes(item.doseBasis)
                         )
@@ -218,13 +230,7 @@ export const protocolPayload = (values, revision, season) => {
                                 item.productRevision && { productRevision: item.productRevision }),
                             firstDayOffset: first,
                             lastDayOffset: last,
-                            recurrenceAnchorOffset:
-                                integer(
-                                    item.recurrenceAnchorDoc ?? first + 1,
-                                    1,
-                                    first + 1,
-                                    `${itemLabel} mốc chu kỳ`,
-                                ) - 1,
+                            recurrenceAnchorOffset,
                             doseAnchorOffset:
                                 integer(
                                     item.doseAnchorDoc ?? first + 1,
@@ -260,12 +266,7 @@ export const protocolPayload = (values, revision, season) => {
                             ...metadata,
                             operationType: item.operationType,
                             productId: item.productId || null,
-                            repeatIntervalDays: integer(
-                                item.repeatIntervalDays,
-                                1,
-                                30,
-                                `${itemLabel} chu kỳ`,
-                            ),
+                            repeatIntervalDays,
                             doseBasis: item.doseBasis,
                             doseValue: decimal(item.doseValue, 10, 4, `${itemLabel} liều`),
                             doseUnit: item.doseUnit,
