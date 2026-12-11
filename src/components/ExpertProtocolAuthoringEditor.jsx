@@ -49,6 +49,8 @@ import {
     getSuggestedFeedDose,
     getEnvironmentRepeatError,
     getDoseInputValues,
+    editorDoseAtDay,
+    formatProtocolNumber,
     formatPostCount,
     parsePostCount,
     templateValidateMessages,
@@ -60,7 +62,7 @@ import {
     copyEditorStage,
     copyEditorMeal,
 } from '../utils/protocolAuthoringAdapter';
-import { treatmentStartError } from '../utils/productionProtocolUtils';
+import { treatmentCultureOffset, treatmentStartError } from '../utils/productionProtocolUtils';
 import { executionTimeRange, mealExecutionWindow } from '../utils/protocolTiming';
 import { PROTOCOL_TIMING } from '../constants/productionProtocol';
 import InputNumber from './ProtocolNumberInput';
@@ -73,6 +75,7 @@ import {
     templateProposals,
 } from '../utils/materialCompliance';
 import ProtocolMaterialDetail from './ProtocolMaterialDetail';
+import ProtocolFeedSummary from './ProtocolFeedSummary';
 import { defaultProtocolMeals, isAuthoringContextReady } from '../utils/protocolAuthoringDefaults';
 import { getErrorMessage } from '../utils/errorMessage.js';
 import ErrorState from './ErrorState';
@@ -177,7 +180,7 @@ const MaterialRow = ({
     const bases = getMaterialDoseBases(
         item.product,
         (environment ? item.firstDay : (applicationDays[0] ?? item.firstDay ?? startDay)) +
-            cultureOffset,
+            (cultureOffset ?? Number.NaN),
         environment,
     );
     const units = getMaterialDoseUnits(item.product);
@@ -401,39 +404,17 @@ const MaterialRow = ({
                         aria-label={`Mức tăng mỗi cữ mỗi ngày ${item.product.name}`}
                         className="h-6.75! w-20!"
                     />
-                    {Number.isFinite(inputDose.doseValue) && (
+                    {Number.isFinite(inputDose.doseValue) && applicationDays.length > 0 && (
                         <Text className={muted}>
-                            {dayLabel} {applicationDays[0] ?? startDay}:{' '}
-                            {(
-                                inputDose.doseValue +
-                                inputDose.dailyDoseIncrement *
-                                    ((applicationDays[0] ?? startDay) -
-                                        (item.doseAnchorDay ?? item.firstDay ?? startDay))
-                            ).toLocaleString('vi-VN', { maximumFractionDigits: 4 })}
-                            {' → '}
-                            {dayLabel} {applicationDays.at(-1) ?? endDay}:{' '}
-                            {(
-                                inputDose.doseValue +
-                                inputDose.dailyDoseIncrement *
-                                    ((applicationDays.at(-1) ?? endDay) -
-                                        (item.doseAnchorDay ?? item.firstDay ?? startDay))
-                            ).toLocaleString('vi-VN', { maximumFractionDigits: 4 })}{' '}
+                            {dayLabel} {applicationDays[0]}:{' '}
+                            {formatProtocolNumber(editorDoseAtDay({ ...item, ...inputDose }, applicationDays[0], startDay))}
+                            {applicationDays.length > 1 && <>
+                                {' → '}{dayLabel} {applicationDays.at(-1)}:{' '}
+                                {formatProtocolNumber(editorDoseAtDay({ ...item, ...inputDose }, applicationDays.at(-1), startDay))}
+                            </>}{' '}
                             {inputDose.doseUnit.toLowerCase()}/cữ
                         </Text>
                     )}
-                    <Text className="text-xs! text-[#6a7994]!">
-                        {inputDose.doseUnit.toLowerCase()} {'· Cuối giai đoạn:'}{' '}
-                        {Number.isFinite(item.doseValue)
-                            ? new Intl.NumberFormat('vi-VN', {
-                                  maximumFractionDigits: 4,
-                              }).format(
-                                  inputDose.doseValue +
-                                      inputDose.dailyDoseIncrement * (endDay - startDay),
-                              )
-                            : '—'}{' '}
-                        {inputDose.doseUnit.toLowerCase()}
-                        {'/cữ'}
-                    </Text>
                 </Flex>
             )}
             {preciseDose && (
@@ -489,18 +470,10 @@ const ExpertProtocolAuthoringEditor = ({ templateId, application, onClose, onSav
     const [templateLoading, setTemplateLoading] = useState(false);
     const templateRequest = useRef(null);
     const treatmentStartAt = Form.useWatch('treatmentStartAt', form);
-    const cultureOffset =
-        treatment && treatmentStartAt && application.season.stockingDate
-            ? Math.round(
-                  (Date.parse(
-                      new Date(new Date(treatmentStartAt).getTime() + 25200000)
-                          .toISOString()
-                          .slice(0, 10),
-                  ) -
-                      Date.parse(String(application.season.stockingDate).slice(0, 10))) /
-                      86400000,
-              )
-            : 0;
+    const cultureOffset = treatment
+        ? treatmentCultureOffset(treatmentStartAt, application.season.stockingDate)
+        : 0;
+    const [confirmation, setConfirmation] = useState(null);
     const [options, setOptions] = useState({
         loading: true,
         farms: [],
@@ -1042,7 +1015,7 @@ const ExpertProtocolAuthoringEditor = ({ templateId, application, onClose, onSav
     };
     /** Validate the shared editor before saving a template or an operational prescription. */
     const submit = async (values, submitForApproval = false) => {
-        if (submitLock.current || templateLoading) return;
+        if (submitLock.current || templateLoading || confirmation) return;
         setSaveError(null);
         let body;
         try {
@@ -1066,6 +1039,15 @@ const ExpertProtocolAuthoringEditor = ({ templateId, application, onClose, onSav
             setSaveError(getErrorMessage(error));
             return;
         }
+        if (!application || submitForApproval) {
+            setConfirmation({ body, submitForApproval });
+            return;
+        }
+        await persist(body, submitForApproval);
+    };
+
+    const persist = async (body, submitForApproval) => {
+        if (submitLock.current) return;
         submitLock.current = true;
         setSaving(true);
         try {
@@ -2128,6 +2110,19 @@ const ExpertProtocolAuthoringEditor = ({ templateId, application, onClose, onSav
                     </Flex>
                 )}
             </Modal>
+            {confirmation && <Modal
+                open
+                title={application ? 'Kiểm tra trước khi gửi duyệt' : 'Kiểm tra trước khi lưu mẫu'}
+                okText={application ? 'Gửi duyệt' : 'Lưu mẫu'}
+                cancelText="Quay lại"
+                onCancel={() => setConfirmation(null)}
+                onOk={() => {
+                    setConfirmation(null);
+                    return persist(confirmation.body, confirmation.submitForApproval);
+                }}
+            >
+                <ProtocolFeedSummary stages={stages} treatment={treatment} />
+            </Modal>}
         </Drawer>
     );
 };
